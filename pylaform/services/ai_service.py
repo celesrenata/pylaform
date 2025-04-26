@@ -1,23 +1,30 @@
-# pylaform/services/ai_service.py
+# Add imports if needed
 import requests
 import json
+import os
 
 
 class OllamaService:
-    """Service to interact with Ollama API for resume improvements"""
+    """Service to interact with Ollama API for resume improvements with graceful fallback"""
 
-    def __init__(self, base_url="http://localhost:11434"):
-        self.base_url = base_url
-        self.model = "llama3.2:1b"
+    def __init__(self, base_url=None):
+        self.base_url = base_url or os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434")
+        self.model = os.environ.get("OLLAMA_MODEL", "llama3.2:1b")
+        self.ai_enabled = os.environ.get("ENABLE_AI", "true").lower() == "true"
+        print(f"AI Service initialized with base_url={self.base_url}, model={self.model}, enabled={self.ai_enabled}")
 
     def generate_improvement(self, text, improvement_type):
-        """
-        Generate an improvement for the given text based on the specified type
+        """Generate an improvement for the given text based on the specified type
 
         :param text: Text to improve
         :param improvement_type: Type of improvement (tenet, list, sentence_restructure, sentence_summarization)
         :return: Improved text from the AI
         """
+        if not self.ai_enabled:
+            return {
+                "response": "AI improvements are currently disabled. Please enable the AI service or connect to an Ollama instance to use this feature.",
+                "ai_disabled": True}
+
         # Detailed instructions for each improvement type
         system_instructions = {
             "tenet": """You are an expert resume coach helping users improve their resume statements.
@@ -67,11 +74,15 @@ class OllamaService:
                 "Content-Type": "application/json"
             }
 
+            # Print debug info
+            print(f"Sending request to {self.base_url}/api/generate with model {self.model}")
+
             # Send the request
             response = requests.post(
                 f"{self.base_url}/api/generate",
                 headers=headers,
-                data=json.dumps(payload)
+                data=json.dumps(payload),
+                timeout=30  # Add a timeout
             )
 
             # Check for successful response
@@ -85,5 +96,12 @@ class OllamaService:
             else:
                 return {"error": f"API Error: {response.status_code}", "details": response.text}
 
+        except requests.exceptions.Timeout:
+            return {"error": "Connection timeout. The Ollama server took too long to respond."}
+        except requests.exceptions.ConnectionError:
+            return {"error": f"Connection error. Could not connect to Ollama at {self.base_url}"}
         except Exception as e:
-            return {"error": f"Connection error: {str(e)}"}
+            import traceback
+            print(f"Error in generate_improvement: {str(e)}")
+            print(traceback.format_exc())
+            return {"error": f"Error: {str(e)}"}
